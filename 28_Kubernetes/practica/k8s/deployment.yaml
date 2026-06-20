@@ -1,0 +1,64 @@
+# Día 28 — Curso de Docker — Deployment de la app Flask
+#
+# Aplícalo DESPUÉS de postgres.yaml:  kubectl apply -f deployment.yaml
+# Mantiene 2 réplicas de la app, con auto-recuperación.
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: app
+  labels:
+    app: cursodocker-app
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: cursodocker-app
+  template:
+    metadata:
+      labels:
+        app: cursodocker-app
+    spec:
+      containers:
+        - name: app
+          # Imagen multiarquitectura de tu registry (Días 20-21).
+          # Cambia "usuario" por tu usuario de Docker Hub / tu registry privado.
+          # En una Raspberry Pi (ARM64), Kubernetes baja automáticamente la variante correcta.
+          image: usuario/cursodocker-app:1.0
+          ports:
+            - containerPort: 5000
+          env:
+            - name: POSTGRES_HOST
+              value: postgres          # ← nombre del Service de la BD (DNS interno)
+            - name: POSTGRES_USER
+              value: alumno
+            - name: POSTGRES_DB
+              value: cursodocker
+            - name: PORT
+              value: "5000"
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-secret
+                  key: POSTGRES_PASSWORD
+          readinessProbe:
+            # ¿Está lista para recibir tráfico? Kubernetes no le manda peticiones hasta que pase.
+            httpGet:
+              path: /salud
+              port: 5000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            # ¿Sigue viva? Si falla repetidamente, Kubernetes reinicia el contenedor.
+            httpGet:
+              path: /salud
+              port: 5000
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "64Mi"
+            limits:
+              cpu: "250m"
+              memory: "256Mi"

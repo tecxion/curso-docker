@@ -1,0 +1,39 @@
+# Día 19 — Curso de Docker — Dockerfile seguro (usuario no-root)
+# Parte del readme: ../readme.md
+#
+# Este Dockerfile toma la app del Día 14 y aplica las prácticas de seguridad
+# del Día 19: usuario no-root, sin caché de pip, orden de capas optimizado.
+#
+# Para más detalle sobre el código Python, consulta el Curso de Python:
+# https://github.com/tecxion/Curso-Python
+
+FROM python:3.12-slim
+
+# Directorio de trabajo dentro del contenedor
+WORKDIR /app
+
+# -- Paso 1: dependencias ----------------------------------------------------
+# Copiamos requirements.txt ANTES que el resto del código.
+# Así Docker reutiliza esta capa desde caché aunque app.py cambie.
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+# -- Paso 2: código fuente ---------------------------------------------------
+COPY . .
+
+# -- Paso 3: usuario no-root -------------------------------------------------
+# Crear usuario sin privilegios y asignarle los ficheros de la app.
+# --create-home:            crea /home/appuser (necesario para algunas libs)
+# --uid 1001:               UID fijo, evita conflictos con usuarios del host
+# --shell /usr/sbin/nologin: impide login interactivo (seguridad extra)
+RUN useradd --create-home --uid 1001 --shell /usr/sbin/nologin appuser \
+    && chown -R appuser:appuser /app
+
+# Cambiar al usuario no-root antes de ejecutar la app
+USER appuser
+
+# Documentar el puerto (no lo publica; eso lo hace Compose o docker run -p)
+EXPOSE 5000
+
+# Comando por defecto
+CMD ["python", "app.py"]

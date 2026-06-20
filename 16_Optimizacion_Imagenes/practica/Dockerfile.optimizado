@@ -1,0 +1,64 @@
+# Día 16 — Curso de Docker — Dockerfile optimizado aplicando todas las buenas prácticas
+# Parte del readme: ../readme.md
+#
+# Este Dockerfile demuestra, capa a capa y con comentarios, las optimizaciones del Día 16:
+#   1. Imagen base slim (glibc, ruedas Python compatibles, tamaño razonable)
+#   2. Orden de capas para aprovechar la caché (requirements.txt antes que el código)
+#   3. pip install --no-cache-dir (no guarda caché de pip en la imagen)
+#   4. Usuario no-root (adelanto al Día 19 — Seguridad)
+#   5. .dockerignore asumido en el contexto de build (ver .dockerignore junto a este archivo)
+#   6. Sin paquetes innecesarios
+
+# ── Imagen base ───────────────────────────────────────────────────────────────
+# python:3.12-slim: Debian sin paquetes de desarrollo.
+# Elegimos slim (no alpine) porque psycopg2-binary y otras ruedas precompiladas
+# necesitan glibc. Alpine usa musl → muchas ruedas fallan o hay que compilarlas.
+# Ver readme.md §1 para la comparativa slim / alpine / distroless.
+FROM python:3.12-slim
+
+# ── Directorio de trabajo ─────────────────────────────────────────────────────
+# Todos los COPY y CMD son relativos a este directorio.
+WORKDIR /app
+
+# ── OPTIMIZACIÓN 1: orden de capas para la caché ─────────────────────────────
+# Copiamos SOLO requirements.txt antes que cualquier otro archivo.
+# Motivo: pip install es la operación más lenta del build (descargar paquetes).
+# Si copiamos requirements.txt primero, Docker puede reutilizar esta capa
+# desde caché siempre que requirements.txt no cambie.
+# Un cambio en app.py NO invalida la capa de pip → build de desarrollo muy rápido.
+COPY requirements.txt .
+
+# ── OPTIMIZACIÓN 2: --no-cache-dir ───────────────────────────────────────────
+# pip guarda una caché local de los paquetes descargados. Dentro de una imagen
+# Docker esa caché no se vuelve a usar nunca → solo ocupa espacio.
+# --no-cache-dir evita escribirla → imagen más pequeña.
+RUN pip install --no-cache-dir -r requirements.txt
+
+# ── Código fuente ─────────────────────────────────────────────────────────────
+# Se copia DESPUÉS de instalar dependencias.
+# Los archivos excluidos por .dockerignore (__pycache__, .env, .git, venv…)
+# no llegan al contexto de build, así que no pueden colarse aquí por accidente.
+COPY . .
+
+# ── OPTIMIZACIÓN 3: usuario no-root ──────────────────────────────────────────
+# Por defecto los contenedores corren como root (uid=0).
+# Creamos un usuario sin privilegios y ejecutamos la app con él.
+# Usamos `useradd` (shadow-utils, binario puro) en lugar de `adduser` (script Perl
+# de Debian) para evitar los warnings "uninitialized value" que Perl emite al
+# ejecutarse en modo no interactivo dentro de python:3.12-slim.
+# --create-home: crea /home/appuser (permite escritura en home si la app lo necesita)
+# --uid 1001:    UID explícito para facilitar la gestión de permisos en volúmenes
+# --shell /usr/sbin/nologin: sin shell de login (menor superficie de ataque)
+RUN useradd --create-home --uid 1001 --shell /usr/sbin/nologin appuser \
+    && chown -R appuser:appuser /app
+#   └─ chown en el mismo RUN para no crear una capa extra
+
+# Cambiamos al usuario sin privilegios antes del CMD
+USER appuser
+
+# ── Puerto ────────────────────────────────────────────────────────────────────
+# EXPOSE documenta el puerto; no lo publica (eso lo hace -p o Compose).
+EXPOSE 5000
+
+# ── Arranque ──────────────────────────────────────────────────────────────────
+CMD ["python", "app.py"]

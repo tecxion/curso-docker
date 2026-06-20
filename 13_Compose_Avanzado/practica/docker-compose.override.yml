@@ -1,0 +1,42 @@
+# Día 13 — Curso de Docker — Override de desarrollo para Compose avanzado
+# Parte del readme: ../readme.md
+#
+# ESTE FICHERO SE FUSIONA AUTOMÁTICAMENTE CON docker-compose.yml.
+# No hace falta pasarlo con -f: Docker Compose lo detecta y lo combina solo.
+#
+#   docker compose config         → muestra la configuración fusionada resultante
+#   docker compose up -d --build  → usa base + este override sin que tengas que indicarlo
+#
+# Para IGNORAR el override (p. ej. en producción o CI):
+#   docker compose -f docker-compose.yml up -d
+#
+# Reglas de fusión:
+#   - Claves simples (string, número): el override sustituye al base.
+#   - Listas (volumes, ports, environment como lista): se concatenan.
+#   - Mappings (environment como dict): se fusionan clave a clave.
+#
+# IMPORTANTE: este fichero es solo para desarrollo local.
+# Nunca lo uses en producción ni lo subas con credenciales reales.
+
+services:
+
+  app:
+    # ── Bind mount del código fuente ────────────────────────────────────────
+    # Monta el directorio ./app del host dentro del contenedor en /app.
+    # Cualquier cambio en el código se refleja al instante sin reconstruir
+    # la imagen — el reloader de Flask lo detecta y reinicia el servidor.
+    #
+    # En producción NO usaríamos esto: el código va DENTRO de la imagen (COPY).
+    volumes:
+      - ./app:/app              # bind mount: ./app del host → /app en el contenedor
+
+    # ── Variables de entorno adicionales para desarrollo ────────────────────
+    environment:
+      FLASK_DEBUG: "1"          # activa el reloader automático y los mensajes de debug
+                                # equivale a FLASK_ENV=development en versiones anteriores
+
+    # ── Puerto alternativo opcional ─────────────────────────────────────────
+    # Descomenta estas líneas si prefieres usar el puerto 5002 en desarrollo
+    # para tener base (5001) y override (5002) corriendo a la vez:
+    # ports:
+    #   - "5002:5000"

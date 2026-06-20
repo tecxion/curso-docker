@@ -1,0 +1,37 @@
+# Día 15 — Curso de Docker — Dockerfile de UNA SOLA ETAPA (versión "gorda")
+# Parte del readme: ../readme.md
+#
+# Este Dockerfile instala build-essential y libpq-dev para compilar psycopg2
+# desde fuente, pero como todo queda en la misma imagen, las herramientas de
+# compilación (~200 MB extra) se quedan en la imagen final aunque en tiempo de
+# ejecución no sirvan para nada.
+#
+# Compara el tamaño de esta imagen con la de Dockerfile.multistage:
+#   docker build -f Dockerfile.singlestage -t dia15-single .
+#   docker images dia15-single
+
+FROM python:3.12-slim
+
+# ── Herramientas de sistema ───────────────────────────────────────────────────
+# build-essential: compilador C (gcc, make…) necesario para compilar psycopg2
+# libpq-dev:       cabeceras y binarios de PostgreSQL para compilar psycopg2
+# El problema: todo esto se queda en la imagen final y no se usa en runtime.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        build-essential \
+        libpq-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# ── Dependencias Python ───────────────────────────────────────────────────────
+COPY requirements.txt .
+# La compilación de psycopg2 sucede aquí. Necesita gcc y las cabeceras de libpq.
+RUN pip install --no-cache-dir -r requirements.txt
+
+# ── Código fuente ─────────────────────────────────────────────────────────────
+COPY app.py .
+
+EXPOSE 5000
+
+CMD ["python", "app.py"]

@@ -1,0 +1,50 @@
+# Día 26 — Curso de Docker — Watchtower para auto-actualización
+# Parte del readme: ../readme.md
+#
+# Watchtower vigila las imágenes de tus contenedores en marcha y, cuando aparece
+# una versión nueva en el registry, descarga la imagen y RECREA el contenedor
+# automáticamente. Cómodo para un homelab; arriesgado en producción crítica.
+#
+# Uso:
+#   docker compose -f docker-compose.watchtower.yml up -d
+#   docker compose -f docker-compose.watchtower.yml logs -f watchtower
+#
+# Sin clave 'version:': obsoleta desde Compose v2, se omite.
+
+services:
+
+  watchtower:
+    image: containrrr/watchtower
+    restart: always                       # debe sobrevivir a reinicios del host
+
+    volumes:
+      # Watchtower necesita hablar con el demonio de Docker para descargar
+      # imágenes y recrear contenedores. Por eso monta el socket de Docker.
+      # (Dar acceso al docker.sock equivale a dar control total del host:
+      #  úsalo solo con imágenes de confianza.)
+      - /var/run/docker.sock:/var/run/docker.sock
+
+    environment:
+      # Borra las imágenes antiguas que quedan huérfanas tras cada actualización,
+      # para que no se acumulen y llenen el disco.
+      WATCHTOWER_CLEANUP: "true"
+
+      # Cuándo revisar si hay imágenes nuevas. Formato cron de 6 CAMPOS
+      # (segundo minuto hora día mes díaSemana). Aquí: cada día a las 4:00 AM.
+      WATCHTOWER_SCHEDULE: "0 0 4 * * *"
+
+      # Alternativa al SCHEDULE: revisar cada X segundos (descomenta y elimina
+      # WATCHTOWER_SCHEDULE; no pueden usarse los dos a la vez).
+      # WATCHTOWER_POLL_INTERVAL: "86400"   # 86400 s = 24 h
+
+      # ⚠️ Por defecto Watchtower vigila TODOS los contenedores. Para acotarlo a
+      # solo los que tú marques, descomenta la línea siguiente y añade a esos
+      # contenedores la etiqueta:
+      #   com.centurylinklabs.watchtower.enable=true
+      # Así dejas fuera del auto-update servicios críticos como la base de datos.
+      # WATCHTOWER_LABEL_ENABLE: "true"
+
+    # Recordatorio: SIEMPRE haz un backup (pg_dump) antes de actualizar la BD.
+    # La auto-actualización no avisa: si una imagen nueva trae un cambio
+    # incompatible, se desplegará sola. En producción crítica, prefiere
+    # actualizar a mano (ver apartado 6 del readme).

@@ -1,0 +1,45 @@
+# Día 16 — Curso de Docker — Dockerfile NAIVE (antipatrones intencionados)
+# Parte del readme: ../readme.md
+#
+# Este Dockerfile ilustra los antipatrones que la versión optimizada evita.
+# NO uses esto como plantilla; está aquí para hacer la comparativa de tamaños REAL.
+#
+# Antipatrones presentes (señalados con ❌):
+#
+#   ❌  Imagen base COMPLETA (python:3.12) en lugar de slim
+#       → arrastra Debian completo con herramientas de desarrollo: gcc, make, man-pages…
+#       → diferencia de ~700-900 MB respecto a slim
+#
+#   ❌  COPY . . ANTES de instalar dependencias
+#       → cualquier cambio en app.py invalida la capa de pip → reinstalación completa
+#
+#   ❌  pip install SIN --no-cache-dir
+#       → la caché de descarga de pip se queda en la imagen ocupando espacio extra
+#
+#   ❌  Corre como root (sin USER)
+#       → si un atacante explota la app, tiene privilegios de root en el contenedor
+
+# ── Imagen base completa (ANTIPATRÓN) ────────────────────────────────────────
+# python:3.12 es Debian completo con herramientas de desarrollo.
+# ~1 GB frente a ~130 MB de python:3.12-slim → diferencia enorme sin motivo real.
+FROM python:3.12
+
+# ── Directorio de trabajo ─────────────────────────────────────────────────────
+WORKDIR /app
+
+# ── ANTIPATRÓN: código ANTES que requirements.txt ────────────────────────────
+# Si app.py cambia → esta capa se invalida → pip reinstala TODO en cada build.
+COPY . .
+
+# ── ANTIPATRÓN: sin --no-cache-dir ───────────────────────────────────────────
+# pip guarda caché de descarga en la imagen → ocupa entre 20 y 50 MB extra.
+RUN pip install -r requirements.txt
+
+# ── ANTIPATRÓN: sin usuario no-root ──────────────────────────────────────────
+# El contenedor corre como root (uid=0). Un "docker run ... whoami" devuelve "root".
+
+# ── Puerto ────────────────────────────────────────────────────────────────────
+EXPOSE 5000
+
+# ── Arranque ──────────────────────────────────────────────────────────────────
+CMD ["python", "app.py"]

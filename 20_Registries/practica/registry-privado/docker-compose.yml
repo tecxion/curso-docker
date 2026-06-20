@@ -1,0 +1,11 @@
+# Día 20 — Curso de Docker — Registry privado local
+services:
+  registry:
+    image: registry:2
+    ports:
+      - "5050:5000"
+    volumes:
+      - registry-data:/var/lib/registry
+
+volumes:
+  registry-data:

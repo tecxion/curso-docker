@@ -1,0 +1,90 @@
+# Día 25 — Curso de Docker — Configuración estática de Traefik
+# Parte del readme: ../../readme.md
+#
+# Esto es la configuración ESTÁTICA de Traefik: se lee UNA sola vez, al arrancar
+# el contenedor. Define las cosas que no cambian en caliente: los puntos de
+# entrada (puertos), el emisor de certificados (Let's Encrypt) y de dónde saca
+# Traefik la configuración dinámica (las rutas).
+#
+# La configuración DINÁMICA (qué dominio va a qué contenedor) NO está aquí: la
+# generan las 'labels' de cada servicio en docker-compose.yml. Así, cuando
+# añades o quitas una app, no tocas este fichero: Traefik se entera solo.
+#
+# Se monta en el contenedor como /etc/traefik/traefik.yml (ver docker-compose.yml).
+
+# ──────────────────────────────────────────────────────────────────────────────
+# entryPoints: los puertos por los que entra el tráfico al contenedor de Traefik
+#   web       → puerto 80  (HTTP)
+#   websecure → puerto 443 (HTTPS)
+# Son los nombres que luego referencian las labels de la app:
+#   traefik.http.routers.app.entrypoints=websecure
+# ──────────────────────────────────────────────────────────────────────────────
+entryPoints:
+  web:
+    address: ":80"
+    # Redirección global HTTP → HTTPS: TODO lo que entre por el puerto 80 se
+    # reenvía al puerto 443 con un 301 permanente. Así nunca se sirve nada por
+    # HTTP plano; el candado es obligatorio.
+    http:
+      redirections:
+        entryPoint:
+          to: websecure
+          scheme: https
+          permanent: true
+  websecure:
+    address: ":443"
+
+# ──────────────────────────────────────────────────────────────────────────────
+# certificatesResolvers: cómo consigue Traefik los certificados TLS
+#
+# 'letsencrypt' es un resolver con protocolo ACME. Traefik pide certificados
+# gratis a Let's Encrypt de forma automática y los renueva solo antes de que
+# caduquen (duran 90 días). El alumno no toca un solo certificado a mano.
+#
+# httpChallenge: Let's Encrypt comprueba que controlas el dominio sirviendo un
+# fichero temporal por el puerto 80. Por eso el puerto 80 debe estar ABIERTO y
+# accesible desde internet (port forwarding del router), aunque luego todo el
+# tráfico real vaya por HTTPS.
+# ──────────────────────────────────────────────────────────────────────────────
+certificatesResolvers:
+  letsencrypt:
+    acme:
+      # CAMBIA esto por tu email real: Let's Encrypt avisa aquí si un cert va a
+      # caducar sin renovarse. No usa el email para spam.
+      email: tu_email@example.com
+      # Fichero donde Traefik guarda los certificados emitidos. Se persiste con
+      # un volumen en docker-compose.yml para no re-pedirlos en cada reinicio
+      # (Let's Encrypt tiene límites de peticiones por semana).
+      storage: /acme.json
+      httpChallenge:
+        # El reto HTTP-01 se resuelve por el entrypoint 'web' (puerto 80).
+        entryPoint: web
+
+# ──────────────────────────────────────────────────────────────────────────────
+# providers: de dónde lee Traefik la configuración dinámica (las rutas)
+#
+# El provider 'docker' hace que Traefik escuche al daemon de Docker (vía el
+# socket /var/run/docker.sock, montado en docker-compose.yml). Cuando un
+# contenedor arranca con labels 'traefik.*', Traefik crea la ruta al instante.
+# Esto es el "service discovery automático": no hay que reiniciar nada.
+#
+# exposedByDefault: false → un contenedor SOLO se publica si lleva la label
+# 'traefik.enable=true'. Es lo seguro: nada se expone por accidente.
+# ──────────────────────────────────────────────────────────────────────────────
+providers:
+  docker:
+    exposedByDefault: false
+
+# ──────────────────────────────────────────────────────────────────────────────
+# api: panel de control web de Traefik (opcional)
+#
+# 'dashboard: true' activa un panel donde se ven las rutas, servicios y certs.
+# 'insecure: true' lo publica SIN protección en el puerto 8080 — cómodo para
+# probar en local, pero PELIGROSO en un servidor con IP pública: cualquiera
+# vería tu infraestructura. En producción, déjalo desactivado o protégelo con
+# autenticación (basic auth) y sírvelo por HTTPS con su propio router.
+# Para el curso lo dejamos comentado; descoméntalo solo en pruebas locales.
+# ──────────────────────────────────────────────────────────────────────────────
+# api:
+#   dashboard: true
+#   insecure: true

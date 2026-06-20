@@ -1,0 +1,94 @@
+# Día 28 — Curso de Docker — PostgreSQL: Secret + PVC + Deployment + Service
+#
+# Este fichero agrupa varios objetos separados por "---".
+# Aplícalo ANTES que la app:  kubectl apply -f postgres.yaml
+#
+# La app encontrará la BD por el nombre del Service: "postgres" (DNS interno).
+
+---
+# ── Secret: la contraseña de la BD, separada del manifiesto de la app ──────────
+# stringData permite escribir el valor en claro; Kubernetes lo guarda codificado.
+# En producción usa un gestor de secretos (Sealed Secrets, Vault…), no lo subas a git.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: postgres-secret
+type: Opaque
+stringData:
+  POSTGRES_PASSWORD: cambia_esta_clave
+
+---
+# ── PersistentVolumeClaim: almacenamiento que sobrevive a los pods ─────────────
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: postgres-pvc
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+
+---
+# ── Deployment de PostgreSQL (1 réplica: es un servicio con estado) ────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres
+  labels:
+    app: postgres
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16
+          ports:
+            - containerPort: 5432
+          env:
+            - name: POSTGRES_USER
+              value: alumno
+            - name: POSTGRES_DB
+              value: cursodocker
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-secret
+                  key: POSTGRES_PASSWORD
+          volumeMounts:
+            - name: datos
+              mountPath: /var/lib/postgresql/data
+              # subPath evita que postgres choque con el directorio lost+found del volumen
+              subPath: pgdata
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "alumno", "-d", "cursodocker"]
+            initialDelaySeconds: 10
+            periodSeconds: 10
+      volumes:
+        - name: datos
+          persistentVolumeClaim:
+            claimName: postgres-pvc
+
+---
+# ── Service: punto de red estable para la BD (ClusterIP, solo interno) ─────────
+# El nombre "postgres" es el hostname que usa la app (POSTGRES_HOST=postgres).
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+spec:
+  type: ClusterIP
+  selector:
+    app: postgres
+  ports:
+    - port: 5432
+      targetPort: 5432

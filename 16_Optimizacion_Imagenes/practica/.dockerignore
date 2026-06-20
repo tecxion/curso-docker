@@ -1,0 +1,67 @@
+# Día 16 — Curso de Docker — .dockerignore para la práctica de optimización
+# Parte del readme: ../readme.md
+#
+# Este archivo reduce el contexto de build: Docker solo envía al daemon
+# los archivos que realmente necesita la imagen. Beneficios:
+#   - Build más rápido (menos datos a transferir)
+#   - Imagen más segura (imposible incluir .env o claves por error con COPY . .)
+#   - Contexto más pequeño en disco y memoria
+
+# ── Caché de Python ───────────────────────────────────────────────────────────
+# __pycache__ y archivos .pyc son generados automáticamente por el intérprete.
+# No pertenecen a la imagen; si se incluyen, el contenedor los regeneraría igualmente.
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+
+# ── Entornos virtuales ────────────────────────────────────────────────────────
+# Un venv local puede pesar cientos de MB y nunca debe ir dentro de la imagen.
+# La imagen instala sus propias dependencias con pip.
+venv/
+.venv/
+env/
+ENV/
+
+# ── Control de versiones ──────────────────────────────────────────────────────
+# .git puede pesar mucho y no es necesario en la imagen.
+# También evita exponer información del repositorio en la imagen publicada.
+.git/
+.gitignore
+.gitattributes
+
+# ── Variables de entorno y secretos ──────────────────────────────────────────
+# NUNCA incluir .env en una imagen: puede contener contraseñas, tokens de API
+# o claves privadas que quedarían accesibles en cualquier docker history.
+.env
+.env.*
+*.env
+secrets/
+
+# ── Herramientas de desarrollo y testing ─────────────────────────────────────
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+dist/
+build/
+*.spec
+
+# ── Documentación ────────────────────────────────────────────────────────────
+# Los archivos .md son útiles en el repositorio pero innecesarios en la imagen.
+*.md
+docs/
+
+# ── Sistema operativo ─────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+
+# ── Logs ──────────────────────────────────────────────────────────────────────
+*.log
+logs/

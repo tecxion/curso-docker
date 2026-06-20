@@ -1,0 +1,29 @@
+# Día 30 — Curso de Docker — Configuración estática de Traefik (solución de referencia)
+#
+# Igual que en el Día 25: entrypoints 80/443, redirección global HTTP→HTTPS,
+# certificados de Let's Encrypt automáticos y service discovery por labels de Docker.
+
+entryPoints:
+  web:
+    address: ":80"
+    http:
+      redirections:
+        entryPoint:
+          to: websecure
+          scheme: https
+          permanent: true
+  websecure:
+    address: ":443"
+
+certificatesResolvers:
+  letsencrypt:
+    acme:
+      # CAMBIA por tu email real (avisos de caducidad de Let's Encrypt).
+      email: tu_email@example.com
+      storage: /acme.json
+      httpChallenge:
+        entryPoint: web
+
+providers:
+  docker:
+    exposedByDefault: false   # solo se publican contenedores con traefik.enable=true

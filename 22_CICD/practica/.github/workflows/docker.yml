@@ -1,0 +1,95 @@
+# Día 22 — Curso de Docker — Workflow CI/CD: test, build y push
+#
+# Este fichero es un EJEMPLO didáctico. El repositorio del curso no se sube a
+# GitHub: cópialo a TU propio repo, en la ruta .github/workflows/docker.yml
+#
+# Flujo: en cada push a main (o pull request) ejecuta los tests; solo si pasan
+# y solo en push a main, construye la imagen multi-arch y la sube a Docker Hub.
+#
+# Requiere dos secretos en el repo (Settings → Secrets and variables → Actions):
+#   - DOCKERHUB_USERNAME : tu usuario de Docker Hub
+#   - DOCKERHUB_TOKEN    : un access token de Docker Hub (NO tu contraseña)
+
+name: CI/CD Docker
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  # ───────────────────────────────────────────────────────────────────────────
+  # Job 1: tests. Se ejecuta siempre (push y pull request).
+  # ───────────────────────────────────────────────────────────────────────────
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar dependencias
+        run: pip install -r app/requirements.txt
+
+      # Smoke test: importa la app Flask. Si hay un error de sintaxis o un
+      # import roto, este paso falla y el job build-push no llega a ejecutarse.
+      - name: Smoke test (import de la app)
+        run: |
+          cd app
+          python -c "import app; print('OK: la app importa correctamente')"
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # Job 2: build y push. Solo si "test" pasó (needs) y solo en push a main (if).
+  # ───────────────────────────────────────────────────────────────────────────
+  build-push:
+    needs: test
+    runs-on: ubuntu-latest
+    # Evita construir/publicar en los pull requests: solo cuando se empuja a main.
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # QEMU: emulación necesaria para construir la variante arm64 en un
+      # runner amd64 (ver Día 21 — multiarquitectura).
+      - name: Configurar QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Configurar Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login en Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # Genera los tags automáticamente a partir de la info de git
+      # (rama, SHA del commit, semver y latest en la rama por defecto).
+      - name: Generar metadatos (tags)
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ secrets.DOCKERHUB_USERNAME }}/cursodocker-app
+          tags: |
+            type=ref,event=branch
+            type=sha
+            type=semver,pattern={{version}}
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build y push multi-arch
+        uses: docker/build-push-action@v6
+        with:
+          # AJUSTA context y file a la estructura de TU repo.
+          # Aquí asumimos el layout del Día 14: la app y el Dockerfile en ./app
+          # Si tu Dockerfile está en la raíz, usa context: . y borra la línea file.
+          context: ./app
+          file: ./app/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}

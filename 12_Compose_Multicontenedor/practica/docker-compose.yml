@@ -1,0 +1,55 @@
+# Día 12 — Curso de Docker — Compose multicontenedor: Flask + PostgreSQL
+# Parte del readme: ../readme.md
+#
+# Levanta dos servicios que se comunican por nombre de servicio en la red interna:
+#   - app: imagen construida desde ./app/Dockerfile (Flask)
+#   - db:  imagen oficial postgres:16
+#
+# Uso:
+#   cp .env.example .env   # rellenar con valores reales
+#   docker compose up -d --build
+#   docker compose logs app
+#   docker compose down -v  # elimina también el volumen pgdata
+
+services:
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # Servicio: app (Flask)
+  # Compose construye la imagen leyendo ./app/Dockerfile
+  # ────────────────────────────────────────────────────────────────────────────
+  app:
+    build: ./app                  # ruta al Dockerfile de la app
+    ports:
+      - "5001:5000"               # host:contenedor
+                                  # Nota Mac: 5000 del host colisiona con AirPlay Receiver
+                                  # → publicamos en 5001; dentro del contenedor sigue siendo 5000
+    env_file:
+      - .env                      # inyecta todas las variables del .env en el contenedor
+    environment:
+      POSTGRES_HOST: db           # el host es el NOMBRE del servicio, no una IP
+    depends_on:
+      - db                        # arranca db antes que app
+                                  # LÍMITE: solo garantiza el orden de inicio del contenedor,
+                                  # NO que Postgres esté listo para aceptar conexiones.
+                                  # La app implementa un reintento de conexión para compensar.
+                                  # Solución definitiva: healthcheck (ver Día 13).
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # Servicio: db (PostgreSQL 16)
+  # ────────────────────────────────────────────────────────────────────────────
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER:     ${POSTGRES_USER}      # sustituido desde .env
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB:       ${POSTGRES_DB}
+    volumes:
+      - pgdata:/var/lib/postgresql/data                        # datos persistentes
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql     # inicialización (solo primera vez)
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Volumen con nombre para los datos de Postgres
+# Sobrevive a "docker compose down" (pero no a "docker compose down -v")
+# ──────────────────────────────────────────────────────────────────────────────
+volumes:
+  pgdata:

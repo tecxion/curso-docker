@@ -1,0 +1,90 @@
+# Día 27 — Curso de Docker — Stack de la app para Docker Swarm
+#
+# Despliega con:   docker stack deploy -c docker-stack.yml miapp
+#
+# IMPORTANTE: la clave `deploy:` SOLO la interpreta `docker stack deploy`.
+# Si lanzas este fichero con `docker compose up`, las claves `deploy:` se IGNORAN.
+#
+# En Swarm, `depends_on` con condiciones (service_healthy) NO se respeta:
+# todos los servicios arrancan a la vez. Por eso la app trae su propio
+# bucle de reconexión a la BD (esperar_bd(), desde el Día 12) y restart_policy.
+
+services:
+
+  app:
+    # Imagen multiarquitectura publicada en tu registry (Días 20-21).
+    # Cambia "usuario" por tu usuario de Docker Hub o la URL de tu registry privado.
+    image: ${IMAGE:-usuario/cursodocker-app:1.0}
+    networks:
+      - red-app
+    ports:
+      # En Swarm, el puerto se publica con la "routing mesh": cualquier nodo
+      # del clúster responde en el 8080 y enruta a una réplica de la app.
+      - "8080:5000"
+    environment:
+      POSTGRES_HOST: db          # se resuelve por DNS dentro de la red overlay
+      POSTGRES_USER: alumno
+      POSTGRES_DB: cursodocker
+      POSTGRES_PASSWORD: cambia_esta_clave
+      PORT: "5000"
+    healthcheck:
+      # python:3.12-slim no trae curl ni wget → usamos urllib (stdlib).
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:5000/salud')\""]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    deploy:
+      replicas: 2                # 2 copias de la app repartidas por el clúster
+      restart_policy:
+        condition: on-failure
+      update_config:
+        parallelism: 1          # actualiza de una en una
+        delay: 10s
+        order: start-first      # arranca la nueva réplica antes de matar la vieja
+
+  db:
+    image: postgres:16
+    networks:
+      - red-app
+    environment:
+      POSTGRES_USER: alumno
+      POSTGRES_DB: cursodocker
+      POSTGRES_PASSWORD: cambia_esta_clave
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    configs:
+      # En Swarm NO usamos bind mounts para el init.sql (serían locales a un nodo).
+      # `configs:` distribuye el fichero por el clúster y lo monta en el contenedor.
+      - source: init_sql
+        target: /docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U alumno -d cursodocker"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    deploy:
+      replicas: 1               # la BD es de estado: UNA sola réplica
+      placement:
+        constraints:
+          # Fijamos la BD a un manager para que su volumen viva siempre
+          # en la misma máquina. Un servicio con estado NO debe reprogramarse
+          # libremente entre nodos (el volumen es local a cada máquina).
+          - node.role == manager
+      restart_policy:
+        condition: on-failure
+
+networks:
+  red-app:
+    driver: overlay             # red multi-host: conecta servicios entre nodos
+
+volumes:
+  pgdata:
+
+configs:
+  init_sql:
+    # Ruta relativa al fichero de stack. Swarm lo guarda como objeto del clúster
+    # y lo monta en el servicio db. Para actualizar el contenido hay que crear
+    # una config nueva (los objetos config son inmutables una vez creados).
+    file: ./db/init.sql

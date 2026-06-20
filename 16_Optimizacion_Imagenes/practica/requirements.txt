@@ -1,0 +1,7 @@
+# Día 16 — Curso de Docker — Dependencias mínimas para la app de práctica
+# Parte del readme: ../readme.md
+#
+# Solo Flask: esta práctica no usa PostgreSQL para que el build sea autónomo.
+# Las versiones están fijadas explícitamente → build reproducible.
+
+flask==3.1.1

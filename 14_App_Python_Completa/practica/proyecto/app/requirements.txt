@@ -1,0 +1,13 @@
+# Día 14 — Curso de Docker — Dependencias de la app Flask (versión oficial)
+# Parte del readme: ../../../readme.md
+#
+# Las versiones están fijadas explícitamente para que el build sea reproducible:
+# el mismo docker build hoy y dentro de seis meses produce el mismo resultado.
+
+# Framework web
+flask==3.1.1
+
+# Driver de PostgreSQL para Python.
+# psycopg2-binary incluye las librerías C compiladas → no requiere libpq-dev en
+# la imagen base (no hay que instalar nada extra con apt antes del pip install).
+psycopg2-binary==2.9.10

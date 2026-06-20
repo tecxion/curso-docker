@@ -1,0 +1,92 @@
+# Día 17 — Curso de Docker — Compose con Nginx como reverse proxy
+# Parte del readme: ../readme.md
+#
+# Arquitectura:
+#   nginx  → único servicio con puerto publicado al host (8080:80)
+#   app    → Flask, sin ports; solo accesible desde la red interna de Compose
+#   db     → PostgreSQL 16, solo accesible desde la red interna de Compose
+#
+# Flujo de una petición:
+#   host:8080 → nginx:80 → app:5000 → db:5432
+#
+# Uso:
+#   cp .env.example .env          # solo la primera vez
+#   docker compose up -d --build  # construye y arranca
+#   docker compose ps             # espera a que app y db estén "healthy"
+#   curl localhost:8080/salud     # verifica que Nginx reenvía a Flask
+#   curl localhost:8080/tareas    # verifica la cadena completa nginx→app→db
+#   docker compose down -v        # para y elimina contenedores + volumen
+
+services:
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # Servicio: nginx (reverse proxy)
+  #
+  # Imagen oficial nginx:alpine: ~7 MB, más que suficiente para esta práctica.
+  # En el Día 25 (TLS) añadiremos Certbot al lado de este contenedor.
+  # ────────────────────────────────────────────────────────────────────────────
+  nginx:
+    image: nginx:alpine
+    restart: unless-stopped
+    ports:
+      - "8080:80"    # host:contenedor — en producción sería "80:80"
+                     # En Mac usamos 8080 para evitar requerir sudo
+    volumes:
+      # Configuración personalizada (sobrescribe la configuración por defecto de Nginx)
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+      # Archivos estáticos propios servidos directamente por Nginx (para el reto)
+      - ./nginx/static:/etc/nginx/static:ro
+    depends_on:
+      - app          # arranca después de app; Nginx reintenta la conexión solo
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # Servicio: app (Flask)
+  #
+  # DIFERENCIA CLAVE respecto al Día 14:
+  #   - Se elimina la sección 'ports'. La app NO es accesible desde el host.
+  #   - El puerto 5000 solo existe dentro de la red interna de Compose.
+  #   - Nginx accede a ella por nombre de servicio: http://app:5000
+  # ────────────────────────────────────────────────────────────────────────────
+  app:
+    build: ./app                   # construye desde ./app/Dockerfile
+    restart: unless-stopped
+    # Sin 'ports': la app solo vive en la red interna de Docker
+    env_file:
+      - .env                       # inyecta POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB
+    environment:
+      POSTGRES_HOST: db            # Docker resuelve 'db' a la IP interna del contenedor
+    depends_on:
+      db:
+        condition: service_healthy # espera a que db pase el healthcheck antes de arrancar
+    healthcheck:
+      # python:3.12-slim no incluye curl; usamos urllib de la biblioteca estándar.
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:5000/salud')\""]
+      interval:     15s
+      timeout:       5s
+      retries:       3
+      start_period: 15s
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # Servicio: db (PostgreSQL 16)
+  # ────────────────────────────────────────────────────────────────────────────
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    env_file:
+      - .env                       # POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB
+    volumes:
+      - pgdata:/var/lib/postgresql/data                        # datos persistentes
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql     # init (solo primera vez)
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval:     10s
+      timeout:       5s
+      retries:       5
+      start_period: 20s
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Volumen nombrado para los datos de Postgres.
+# Se elimina con: docker compose down -v
+# ──────────────────────────────────────────────────────────────────────────────
+volumes:
+  pgdata:

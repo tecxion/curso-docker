@@ -1,0 +1,73 @@
+# Día 14 — Curso de Docker — Compose oficial del stack Flask + PostgreSQL
+# Parte del readme: ../../readme.md
+#
+# Funcionalidades incluidas:
+#   - healthcheck en 'db':  pg_isready confirma que Postgres acepta conexiones.
+#   - healthcheck en 'app': urllib de Python confirma que /salud responde con 200.
+#   - depends_on condicional: la app no arranca hasta que db esté healthy.
+#   - restart: unless-stopped: recuperación automática ante caídas inesperadas.
+#   - Sin clave 'version:': obsoleta desde Compose v2, se omite.
+#
+# Uso:
+#   cp .env.example .env          # solo la primera vez
+#   docker compose up -d --build  # construye y arranca
+#   docker compose ps             # comprueba estado (ambos deben estar healthy)
+#   docker compose logs -f app    # sigue los logs de la app
+#   docker compose down -v        # para y elimina contenedores + volumen pgdata
+
+services:
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # Servicio: db (PostgreSQL 16)
+  # ────────────────────────────────────────────────────────────────────────────
+  db:
+    image: postgres:16
+    restart: unless-stopped           # se reinicia solo si cae inesperadamente
+    environment:
+      POSTGRES_USER:     ${POSTGRES_USER}      # sustituido desde .env
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB:       ${POSTGRES_DB}
+    volumes:
+      - pgdata:/var/lib/postgresql/data                         # datos persistentes
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql      # init (solo primera vez)
+    healthcheck:
+      # pg_isready: utilidad incluida en la imagen postgres:16.
+      # Devuelve código 0 si Postgres acepta conexiones, distinto de 0 si no.
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval:     10s    # comprueba cada 10 segundos
+      timeout:       5s    # tiempo máximo para responder
+      retries:       5     # 5 fallos consecutivos → unhealthy
+      start_period: 20s    # ventana de gracia (init.sql puede tardar en ejecutarse)
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # Servicio: app (Flask)
+  # ────────────────────────────────────────────────────────────────────────────
+  app:
+    build: ./app                      # construye la imagen desde ./app/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "5001:5000"                   # host:contenedor (5001 evita colisión con AirPlay en Mac)
+    env_file:
+      - .env                          # inyecta las variables del .env en el contenedor
+    environment:
+      POSTGRES_HOST: db               # el host es el NOMBRE del servicio, no una IP
+                                      # Docker resuelve 'db' automáticamente
+    depends_on:
+      db:
+        condition: service_healthy    # espera a que db pase su healthcheck antes de arrancar
+    healthcheck:
+      # python:3.12-slim no incluye curl ni wget.
+      # Usamos urllib de la biblioteca estándar: no requiere dependencias extra.
+      # urlopen lanza excepción (→ código salida ≠ 0) si /salud no responde con 200.
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:5000/salud')\""]
+      interval:     15s    # comprueba cada 15 segundos
+      timeout:       5s    # tiempo máximo para responder
+      retries:       3     # 3 fallos consecutivos → unhealthy
+      start_period: 15s    # ventana de gracia para que Flask arranque
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Volumen con nombre para los datos de Postgres.
+# Sobrevive a "docker compose down" (se elimina con "docker compose down -v").
+# ──────────────────────────────────────────────────────────────────────────────
+volumes:
+  pgdata:

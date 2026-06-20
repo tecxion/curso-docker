@@ -1,0 +1,65 @@
+# Día 15 — Curso de Docker — Dockerfile MULTI-STAGE (versión slim)
+# Parte del readme: ../readme.md
+#
+# Dos etapas:
+#   1. builder — imagen con herramientas de compilación; compila las dependencias Python.
+#   2. runtime  — imagen slim limpia; solo copia lo estrictamente necesario del builder.
+#
+# La imagen final NO contiene build-essential, libpq-dev, gcc, ni make.
+# Pruébalo:
+#   docker build -f Dockerfile.multistage -t dia15-multi .
+#   docker run --rm dia15-multi gcc --version   # debe fallar: gcc no está
+#   docker images dia15-single dia15-multi      # dia15-multi es notablemente más pequeña
+
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# ETAPA 1 — builder
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# La cláusula AS le da nombre a esta etapa para poder referenciarla después.
+FROM python:3.12-slim AS builder
+
+# Herramientas de compilación — SOLO EXISTEN EN ESTA ETAPA
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        build-essential \
+        libpq-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /build
+
+# Instalamos las dependencias en un virtual environment aislado.
+# Usar un venv facilita copiar SOLO los paquetes al runtime en el paso siguiente.
+COPY requirements.txt .
+RUN python -m venv /venv \
+    && /venv/bin/pip install --no-cache-dir -r requirements.txt
+
+
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# ETAPA 2 — runtime
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# Nueva imagen base limpia — sin herramientas de compilación.
+FROM python:3.12-slim
+
+# libpq5 es la librería de RUNTIME de PostgreSQL (no las cabeceras de desarrollo).
+# psycopg2 compilado la necesita para conectarse a una BD, pero no necesita gcc.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        libpq5 \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# ── COPY --from: la instrucción clave del multi-stage ────────────────────────
+# Copiamos el venv completo desde la etapa "builder".
+# build-essential, gcc, libpq-dev y el resto de herramientas de compilación
+# NO se copian → quedan solo en el builder, que Docker descarta al terminar.
+COPY --from=builder /venv /venv
+
+# Código fuente
+COPY app.py .
+
+# Hacemos que Python use el venv que copiamos del builder
+ENV PATH="/venv/bin:$PATH"
+
+EXPOSE 5000
+
+CMD ["python", "app.py"]

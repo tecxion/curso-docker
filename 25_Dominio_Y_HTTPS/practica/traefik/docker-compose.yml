@@ -1,0 +1,140 @@
+# Día 25 — Curso de Docker — Traefik + app con HTTPS automático
+# Parte del readme: ../../readme.md
+#
+# Evolución del compose de PRODUCCIÓN del Día 24. Lo que cambia hoy:
+#   - Añadimos 'traefik' como reverse proxy de producción delante de la app.
+#     Es quien escucha en los puertos 80 y 443 de cara a internet.
+#   - La app YA NO publica puerto al host: Traefik la alcanza por la red interna.
+#     El navegador habla con Traefik; Traefik reenvía a Flask en el 5000.
+#   - Traefik pide y renueva solo el certificado HTTPS de Let's Encrypt y fuerza
+#     la redirección HTTP → HTTPS. El alumno no gestiona certificados a mano.
+#   - El routing (qué dominio va a qué contenedor) se declara con 'labels' en el
+#     servicio app, no en un fichero de Nginx (compárese con el Día 17).
+#
+# ANTES de arrancar (una sola vez), crea el fichero donde Traefik guardará los
+# certificados, con permisos restrictivos (Traefik lo exige):
+#   touch acme.json && chmod 600 acme.json
+#
+# Uso en el servidor:
+#   cp .env.prod.example .env.prod   # mismas variables que el Día 24
+#   nano .env.prod                   # credenciales reales
+#   docker compose --env-file .env.prod up -d
+#   docker compose --env-file .env.prod ps
+#   docker compose --env-file .env.prod logs -f traefik
+
+services:
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # Servicio: traefik — reverse proxy de producción + TLS automático
+  # Es el ÚNICO servicio que publica puertos al host (80 y 443).
+  # ────────────────────────────────────────────────────────────────────────────
+  traefik:
+    image: traefik:v3          # rama estable actual de Traefik
+    restart: always
+    ports:
+      - "80:80"                # HTTP  (lo necesita Let's Encrypt y para redirigir a HTTPS)
+      - "443:443"              # HTTPS (el tráfico real, con candado)
+    volumes:
+      # Socket de Docker en SOLO LECTURA: así Traefik "ve" qué contenedores
+      # arrancan y lee sus labels (service discovery automático). El :ro es
+      # importante por seguridad: Traefik no necesita escribir en el socket.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      # Configuración estática de Traefik (entrypoints, ACME, provider docker).
+      - ./traefik.yml:/etc/traefik/traefik.yml:ro
+      # Fichero donde se persisten los certificados emitidos. Si no se persiste,
+      # Traefik los re-pediría en cada reinicio y chocaría con los límites
+      # semanales de Let's Encrypt. Créalo antes con: touch acme.json && chmod 600 acme.json
+      - ./acme.json:/acme.json
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # Servicio: app (Flask) — imagen del registry, SIN puerto publicado al host
+  # Traefik la enruta por la red interna gracias a las 'labels' de abajo.
+  # ────────────────────────────────────────────────────────────────────────────
+  app:
+    # Misma imagen multi-arch del registry que en el Día 24.
+    # Sustituye 'usuario' por tu usuario real de Docker Hub.
+    image: ${IMAGE:-usuario/cursodocker-app:1.0}
+    restart: always
+    # OJO: ya NO hay 'ports:'. Antes (Día 24) publicábamos "5001:5000". Ahora
+    # nadie llega a la app directamente desde el host: solo Traefik, por la red
+    # interna de Compose, hablando con el puerto 5000 del contenedor.
+    env_file:
+      - .env.prod
+    environment:
+      POSTGRES_HOST: db
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      # python:3.12-slim no trae curl ni wget: usamos urllib de la stdlib.
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:5000/salud')\""]
+      interval:     15s
+      timeout:       5s
+      retries:       3
+      start_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    # ──────────────────────────────────────────────────────────────────────────
+    # LABELS DE TRAEFIK — aquí se declara TODO el routing de esta app.
+    # Traefik las lee del socket de Docker y crea las rutas al instante.
+    # CAMBIA 'micurso.duckdns.org' por tu dominio real (tu subdominio DuckDNS
+    # o el dominio de tu VPS).
+    # ──────────────────────────────────────────────────────────────────────────
+    labels:
+      # Habilita esta app en Traefik. Sin esto, como exposedByDefault es false,
+      # Traefik la ignoraría por completo.
+      - "traefik.enable=true"
+
+      # --- Router HTTPS: la regla que decide qué peticiones van a esta app ---
+      # Host(...) → solo las peticiones a este dominio entran a este router.
+      - "traefik.http.routers.app.rule=Host(`micurso.duckdns.org`)"
+      # Este router escucha en el entrypoint 'websecure' (puerto 443 = HTTPS).
+      - "traefik.http.routers.app.entrypoints=websecure"
+      # Activa TLS y le dice a Traefik que use el resolver 'letsencrypt'
+      # (definido en traefik.yml) para emitir y renovar el certificado solo.
+      - "traefik.http.routers.app.tls=true"
+      - "traefik.http.routers.app.tls.certresolver=letsencrypt"
+
+      # --- Servicio: a qué puerto INTERNO del contenedor reenvía Traefik ---
+      # Flask escucha en el 5000 dentro del contenedor. Traefik no lo adivina;
+      # se lo decimos aquí. (Imprescindible cuando el contenedor expone varios
+      # puertos o ninguno declarado.)
+      - "traefik.http.services.app.loadbalancer.server.port=5000"
+
+      # NOTA: no hace falta una label para forzar HTTPS. La redirección global
+      # HTTP → HTTPS ya está en traefik.yml (entryPoints.web.http.redirections),
+      # así que cualquier visita por http:// acaba en https:// automáticamente.
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # Servicio: db (PostgreSQL 16) — SIN puerto publicado, SIN label de Traefik
+  # La BD nunca se expone: ni al host ni a través de Traefik. Solo la red interna.
+  # ────────────────────────────────────────────────────────────────────────────
+  db:
+    image: postgres:16
+    restart: always
+    env_file:
+      - .env.prod
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval:     10s
+      timeout:       5s
+      retries:       5
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Volumen con nombre para los datos de Postgres (igual que el Día 24).
+# Las copias de seguridad de este volumen → Día 26.
+# ──────────────────────────────────────────────────────────────────────────────
+volumes:
+  pgdata:

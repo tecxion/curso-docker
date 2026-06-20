@@ -1,0 +1,19 @@
+# Día 15 — Curso de Docker — Dependencias para la práctica de multi-stage builds
+# Parte del readme: ../readme.md
+#
+# DIFERENCIA CLAVE respecto al Día 14:
+#   - Día 14 usaba psycopg2-binary (wheels precompiladas, sin herramientas de compilación).
+#   - Hoy usamos psycopg2 SIN el sufijo -binary para forzar la compilación desde fuente.
+#     Esto requiere build-essential y libpq-dev en la etapa de construcción, pero NO
+#     en la imagen final → el multi-stage build cobra todo su sentido pedagógico.
+#
+# En producción real puedes usar psycopg2-binary si no quieres la complejidad extra.
+# Ver readme.md para más detalles.
+
+# Framework web
+flask==3.1.1
+
+# Driver de PostgreSQL — versión SIN wheels precompiladas.
+# Se compila desde fuente → necesita libpq-dev y build-essential durante el build.
+# La imagen final solo necesita libpq (la librería en tiempo de ejecución), no el compilador.
+psycopg2==2.9.10

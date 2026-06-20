@@ -1,0 +1,92 @@
+# Día 24 — Curso de Docker — Compose de PRODUCCIÓN
+# Parte del readme: ../readme.md
+#
+# Versión de PRODUCCIÓN del stack Flask + PostgreSQL del Día 14.
+#
+# Diferencias clave con el docker-compose.yml de desarrollo:
+#   - app usa 'image:' del registry (NO 'build:'): el servidor solo descarga
+#     y ejecuta la imagen ya construida (Día 20/21), no compila en la Pi.
+#   - restart: always: el stack vuelve a levantarse solo tras un reinicio del servidor.
+#   - sin bind mount del código fuente: la imagen ya lo lleva dentro.
+#   - env_file: .env.prod con credenciales REALES (nunca se sube al repo).
+#   - logging con rotación: los logs no crecen sin límite y llenan el disco.
+#   - db SIN puerto publicado al host: solo accesible desde la red interna.
+#
+# Uso en el servidor (el flag --env-file .env.prod es IMPRESCINDIBLE: Compose
+# solo carga ".env" por defecto, así que sin él no resolvería ${IMAGE} ni las
+# variables del healthcheck de la BD):
+#   cp .env.prod.example .env.prod                                          # primera vez
+#   nano .env.prod                                                          # credenciales reales
+#   docker compose --env-file .env.prod -f docker-compose.prod.yml pull     # baja la imagen
+#   docker compose --env-file .env.prod -f docker-compose.prod.yml up -d    # arranca
+#   docker compose --env-file .env.prod -f docker-compose.prod.yml ps       # ambos healthy
+#   docker compose --env-file .env.prod -f docker-compose.prod.yml logs -f  # sigue los logs
+
+services:
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # Servicio: app (Flask) — imagen del registry, NO se construye aquí
+  # ────────────────────────────────────────────────────────────────────────────
+  app:
+    # Imagen publicada en el registry (Día 20/21, multi-arch).
+    # Sustituye 'usuario' por tu usuario real de Docker Hub.
+    # La variable IMAGE del .env.prod tiene prioridad; el valor tras :- es el
+    # respaldo por si IMAGE no está definida.
+    image: ${IMAGE:-usuario/cursodocker-app:1.0}
+    restart: always                   # en producción siempre se reinicia (incl. al reiniciar el host)
+    ports:
+      - "5001:5000"                   # host:contenedor (5001 evita colisión con AirPlay en Mac)
+    env_file:
+      - .env.prod                     # credenciales REALES (fuera del repo)
+    environment:
+      POSTGRES_HOST: db               # el host es el NOMBRE del servicio, Docker lo resuelve
+    depends_on:
+      db:
+        condition: service_healthy    # no arranca hasta que db pase su healthcheck
+    healthcheck:
+      # python:3.12-slim no trae curl ni wget: usamos urllib de la stdlib.
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:5000/salud')\""]
+      interval:     15s
+      timeout:       5s
+      retries:       3
+      start_period: 15s
+    logging:
+      # Rotación de logs: evita que los ficheros de log llenen el disco del servidor.
+      driver: json-file
+      options:
+        max-size: "10m"               # cada fichero de log llega como máximo a 10 MB
+        max-file: "3"                 # se conservan 3 ficheros como mucho (30 MB en total)
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # Servicio: db (PostgreSQL 16) — SIN puerto publicado al host
+  # ────────────────────────────────────────────────────────────────────────────
+  db:
+    image: postgres:16
+    restart: always
+    # OJO: en producción NO publicamos el puerto 5432 al host.
+    # La BD solo es accesible desde la red interna de Compose (la app llega por 'db').
+    # Así no exponemos PostgreSQL a internet.
+    env_file:
+      - .env.prod
+    volumes:
+      - pgdata:/var/lib/postgresql/data                         # datos persistentes
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql      # init (solo primera vez)
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval:     10s
+      timeout:       5s
+      retries:       5
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Volumen con nombre para los datos de Postgres.
+# En producción es CRÍTICO: aquí viven los datos reales. No uses 'down -v' a la
+# ligera en el servidor (borra el volumen). Las copias de seguridad → Día 26.
+# ──────────────────────────────────────────────────────────────────────────────
+volumes:
+  pgdata:

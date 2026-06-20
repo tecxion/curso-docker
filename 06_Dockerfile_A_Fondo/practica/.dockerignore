@@ -1,0 +1,32 @@
+# Día 06 — Curso de Docker — .dockerignore de la app Flask
+# Parte del Día 06 — Dockerfile a Fondo → ../readme.md
+#
+# Docker envía al daemon todo el contenido del "contexto de build" (la carpeta
+# donde ejecutas docker build). Este fichero le dice qué excluir.
+# Resultado: builds más rápidos y la caché no se invalida por ficheros
+# que no tienen nada que ver con la imagen.
+
+# Caché de Python — no pertenecen a la imagen
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Entornos virtuales locales
+.venv/
+venv/
+env/
+
+# Git — no necesitamos el historial dentro del contenedor
+.git/
+.gitignore
+
+# Variables de entorno locales — NUNCA incluir secretos en la imagen
+.env
+*.env
+
+# Editores e IDEs
+.idea/
+.vscode/
+*.swp
+*.swo

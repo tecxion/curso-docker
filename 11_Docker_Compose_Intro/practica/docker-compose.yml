@@ -1,0 +1,12 @@
+# Día 11 — Curso de Docker — Primer docker-compose.yml: un servicio nginx sencillo
+# Equivalente al comando:
+#   docker run -d --name web -p 8080:80 --restart unless-stopped nginx:alpine
+
+services:
+
+  web:                            # nombre del servicio (también será el nombre de red interno)
+    image: nginx:alpine           # imagen a descargar; alpine es la variante ligera de nginx
+    ports:
+      - "8080:80"                 # puerto del host : puerto del contenedor
+                                  # abre http://localhost:8080 en tu navegador
+    restart: unless-stopped       # se reinicia automáticamente salvo que lo pares a mano
